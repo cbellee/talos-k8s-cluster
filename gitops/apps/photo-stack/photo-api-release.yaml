@@ -14,11 +14,13 @@ spec:
         namespace: flux-system
       interval: 1m
   install:
-    remediation:
-      retries: 0
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 1m
   upgrade:
-    remediation:
-      retries: 0
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 1m
   values:
     photoApi:
       image:

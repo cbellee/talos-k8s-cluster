@@ -37,6 +37,13 @@ the TLS issuer. Dapr's HelmRelease waits for the local-path HelmRelease.
 Flux reads remote Git, not local changes. Commit and push configuration changes
 before deploying; the entrypoint requires a clean checkout matching `origin/main`.
 
+The photo HelmRelease uses `RetryOnFailure` for installs and upgrades, retrying
+failed actions every minute without uninstall/rollback remediation. A transient
+startup failure can therefore recover without manually resetting Flux's failure
+counter or deleting the workloads. Readiness checks remain enabled: persistent
+failures stay visible and the deployment still times out rather than reporting
+success. Retries do not make RabbitMQ or blobemu storage durable.
+
 ## Storage and credentials
 
 - Talos provides `UserVolumeConfig` named `local-path`, with
