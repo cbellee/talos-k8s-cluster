@@ -18,7 +18,7 @@ spec:
       serviceAccountName: mikrotik-dns-controller
       containers:
       - name: controller
-        image: ghcr.io/cbellee/mikrotik-dns-controller:latest
+        image: ghcr.io/cbellee/mikrotik-dns-controller:api-ssl-ef74eacd39a8@sha256:13b85923a1cb8c4698fe286ca8278780334b8a5f53ffdb59d37a75abaea9fecc
         imagePullPolicy: Always
         env:
         - name: MIKROTIK_HOST
@@ -36,11 +36,12 @@ spec:
             secretKeyRef:
               name: mikrotik-credentials
               key: password
-        - name: MIKROTIK_INSECURE
-          valueFrom:
-            secretKeyRef:
-              name: mikrotik-credentials
-              key: insecure
+        - name: MIKROTIK_CA_CERT_PATH
+          value: /etc/mikrotik/ca.crt
+        volumeMounts:
+        - name: mikrotik-ca
+          mountPath: /etc/mikrotik
+          readOnly: true
         resources:
           requests:
             cpu: 50m
@@ -56,5 +57,12 @@ spec:
           capabilities:
             drop:
             - ALL
+      volumes:
+      - name: mikrotik-ca
+        secret:
+          secretName: mikrotik-credentials
+          items:
+          - key: ca.crt
+            path: ca.crt
       restartPolicy: Always
       terminationGracePeriodSeconds: 30

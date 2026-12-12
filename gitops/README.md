@@ -38,8 +38,10 @@ Dapr's HelmRelease waits for the local-path HelmRelease.
 - No old PVC data is copied. Back up/restore required data before cutover.
   The source photo HelmRelease uses `emptyDir` for RabbitMQ and blobemu; that
   behavior is retained and data is lost when those pods are recreated.
-- The two SOPS-encrypted Secrets are copied unchanged, with the original
-  public recipient in `.sops.yaml`. Provision the matching age private key
+- The SOPS-encrypted Secrets retain their original credentials and public
+  recipient in `.sops.yaml`. The DNS-controller Secret additionally contains
+  the router's public CA; the obsolete `insecure` flag is removed.
+  Provision the matching age private key
   as `flux-system/sops-age` out of band. Never commit the private key or
   decrypt Secrets in place inside this repository.
 - The photo stack uses public GHCR images, so no image pull Secret is required.
@@ -166,6 +168,17 @@ Persist the variable in the ignored file: a one-time `-var` flag alone would
 allow a later `deploy.sh` run to disable Gateway API again.
 
 ## Resume the cutover layers
+
+The DNS controller requires a separately published TLS-enabled image, pinned
+by digest, and the public router CA mounted from its encrypted Secret. It
+connects to the binary API-SSL service on port 8729, not the HTTPS REST listener
+used by Terraform. Certificate trust and host verification are mandatory.
+Configure API-SSL with the existing `talos-rest-https` certificate and TLS 1.2,
+allowing only `192.168.89.30/32`, `192.168.89.31/32`, `192.168.89.32/32` and the
+Ubuntu runner `192.168.88.108/32`. The runner's DHCP address must remain stable
+or the allowlist must be updated. This does not disable the separate plaintext
+API service used by other clients. The DNS user needs `read`, `write` and `api`
+permissions; REST-only permissions are insufficient.
 
 After confirming old advertisements are stopped and required secrets exist:
 
