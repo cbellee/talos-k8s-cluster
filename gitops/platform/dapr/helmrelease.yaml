@@ -1,0 +1,33 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: dapr
+  namespace: dapr-system
+spec:
+  interval: 10m
+  dependsOn:
+    - name: local-path-provisioner
+      namespace: local-path-storage
+  chart:
+    spec:
+      chart: dapr
+      sourceRef:
+        kind: HelmRepository
+        name: dapr
+        namespace: flux-system
+      interval: 1h
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+  values:
+    global:
+      logAsJson: true
+      scheduler:
+        enabled: true
+    dapr_scheduler:
+      cluster:
+        inMemoryStorage: false
+        storageClassName: local-path

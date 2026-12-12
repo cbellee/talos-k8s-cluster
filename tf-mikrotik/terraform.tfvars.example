@@ -1,0 +1,7 @@
+router_hosturl        = "https://192.168.88.1"
+router_username       = "terraform"
+router_password       = "REPLACE_LOCALLY"
+router_ca_certificate = "/path/to/router-ca.pem"
+
+# Set true only after stopping overlapping advertisements from the old cluster.
+enable_peers = false

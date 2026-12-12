@@ -10,6 +10,12 @@ locals {
   common_patches = [
     yamlencode({
       apiVersion = "v1alpha1"
+      kind       = "UserVolumeConfig"
+      name       = "local-path"
+      volumeType = "directory"
+    }),
+    yamlencode({
+      apiVersion = "v1alpha1"
       kind       = "KubeNodeConfig"
       taints = {
         "node-role.kubernetes.io/control-plane" = { "$patch" = "delete" }

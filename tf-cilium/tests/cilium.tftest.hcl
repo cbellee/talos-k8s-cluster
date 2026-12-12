@@ -17,8 +17,21 @@ run "talos_compatible_cilium" {
       !contains(yamldecode(helm_release.cilium.values[0]).securityContext.capabilities.ciliumAgent, "SYS_MODULE") &&
       !contains(yamldecode(helm_release.cilium.values[0]).securityContext.capabilities.cleanCiliumState, "SYS_MODULE") &&
       yamldecode(helm_release.cilium.values[0]).operator.replicas == 2 &&
-      !yamldecode(helm_release.cilium.values[0]).gatewayAPI.enabled
+      !yamldecode(helm_release.cilium.values[0]).gatewayAPI.enabled &&
+      !yamldecode(helm_release.cilium.values[1]).gatewayAPI.enabled
     )
     error_message = "Cilium must use Talos mounts/capabilities and KubePrism, and not require undeployed Gateway API CRDs."
+  }
+
+}
+
+run "gateway_api_after_crds" {
+  command = plan
+  variables {
+    enable_gateway_api = true
+  }
+  assert {
+    condition     = yamldecode(helm_release.cilium.values[1]).gatewayAPI.enabled
+    error_message = "Gateway API must be enabled only through the explicit post-CRD opt-in."
   }
 }

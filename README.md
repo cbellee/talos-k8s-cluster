@@ -2,12 +2,14 @@
 
 Terraform/libvirt sibling of `../k8s-cluster`, replacing Ubuntu, cloud-init
 provisioning, SSH, Ansible and kubeadm with Talos Linux. This is a new cluster,
-not an in-place OS conversion. Only Talos and Cilium are included; workload,
-Flux, storage, ingress/Gateway API, certificate and router/DNS migration are
-deliberately deferred.
+not an in-place OS conversion. Terraform provisions Talos and Cilium.
+[GitOps migration](./gitops/README.md) includes the staged platform/application
+port and a separate [peers-only router stack](./tf-mikrotik/README.md).
 
-No source Terraform state, credentials, environment files, generated output,
-Git history, or existing VM disks are copied. The Ubuntu cluster is untouched.
+No source Terraform state, plaintext credentials, private keys, environment
+files, generated output, Git history, or existing VM disks are copied.
+The original SOPS-encrypted application Secrets are retained as ciphertext.
+The Ubuntu cluster is untouched.
 
 ## Topology
 
@@ -183,14 +185,18 @@ run `cilium status --wait` and `cilium connectivity test
 cross-node networking, DNS, services and policies. Connectivity tests create
 temporary test workloads; they are not part of provisioning.
 
-## Isolation, maintenance and deferred migration
+## Isolation, maintenance and staged migration
 
-- No Flux, workloads, BGP peer resources, IP pools, DNS controllers or router
-  resources are installed. BGP support alone advertises no routes. Choose a
-  non-overlapping LoadBalancer pool and add router peers in a later migration.
-- Gateway API is disabled until matching CRDs are explicitly installed.
-  No ingress, certificates, distributed storage or persistent volumes are
-  provisioned. Do not copy Ubuntu host-path mounts blindly onto Talos.
+- Infrastructure deployment does not bootstrap Flux or apply router changes.
+  Follow [the GitOps cutover procedure](./gitops/README.md). Platform, TLS and
+  application reconciliation start suspended; the old pool is reused only
+  after stopping old-cluster advertisements.
+- Gateway API stays disabled until Flux installs the pinned CRDs and
+  `enable_gateway_api` is explicitly set in the Cilium Terraform root.
+- Local-path storage uses the Talos-managed directory `/var/mnt/local-path`
+  on the existing EPHEMERAL filesystem; it does not allocate/format another
+  partition. It remains node-local, not replicated or a backup. Existing
+  Ubuntu volumes and application data are not migrated.
 - Pod/service CIDRs match the original defaults but are local to each cluster.
   Reallocate them before adding pod routing or multi-cluster connectivity.
 - Terraform state contains **private keys and cluster-admin credentials**.

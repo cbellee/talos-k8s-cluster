@@ -1,0 +1,112 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: photo-api
+  namespace: photo
+spec:
+  interval: 10m
+  chart:
+    spec:
+      chart: ./helm/photo-api
+      sourceRef:
+        kind: GitRepository
+        name: photo-api
+        namespace: flux-system
+      interval: 1m
+  install:
+    remediation:
+      retries: 0
+  upgrade:
+    remediation:
+      retries: 0
+  values:
+    photoApi:
+      image:
+        repository: ghcr.io/cbellee/photo
+        tag: 1.0.0-117061d
+      replicaCount: 1
+      service:
+        type: LoadBalancer
+    resizeApi:
+      image:
+        repository: ghcr.io/cbellee/resize
+        tag: 1.0.0-117061d
+      replicaCount: 1
+      dapr:
+        enabled: true
+    blobemu:
+      externalUrl: https://photo.talos.internal.bellee.net/storage
+      service:
+        type: ClusterIP
+    otel:
+      tracesEnabled: "false"
+      metricsEnabled: "false"
+      logsEnabled: "false"
+    otelCollector:
+      enabled: false
+    daprComponent:
+      enabled: true
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: Service
+              name: photo-api
+            patch: |
+              - op: add
+                path: /metadata/labels/bgp
+                value: public
+              - op: add
+                path: /metadata/annotations
+                value:
+                  lbipam.cilium.io/ips: "172.16.0.3"
+                  dns.mikrotik/enabled: "true"
+                  dns.mikrotik/hostname: "photo-api.talos.internal.bellee.net"
+                  dns.mikrotik/comment: "Photo API service"
+          - target:
+              kind: Deployment
+              name: photo-api
+            patch: |
+              - op: add
+                path: /spec/template/spec/containers/0/env/-
+                value:
+                  name: IMAGES_CONTAINER_NAME
+                  value: uploads
+          - target:
+              kind: Deployment
+              name: resize-api
+            patch: |
+              - op: add
+                path: /spec/template/spec/containers/0/env/-
+                value:
+                  name: HEALTH_PORT
+                  value: "8082"
+              - op: add
+                path: /spec/template/spec/containers/0/env/-
+                value:
+                  name: BLOB_EMULATOR_URL
+                  value: "http://blobemu.photo.svc.cluster.local:10000"
+          - target:
+              kind: StatefulSet
+              name: blobemu
+            patch: |
+              - op: add
+                path: /spec/template/spec/volumes
+                value:
+                  - name: blobemu-data
+                    emptyDir: {}
+              - op: replace
+                path: /spec/volumeClaimTemplates
+                value: []
+          - target:
+              kind: StatefulSet
+              name: rabbitmq
+            patch: |
+              - op: add
+                path: /spec/template/spec/volumes
+                value:
+                  - name: rabbitmq-data
+                    emptyDir: {}
+              - op: replace
+                path: /spec/volumeClaimTemplates
+                value: []

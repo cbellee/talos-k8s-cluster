@@ -10,8 +10,8 @@ override_data {
   target = data.talos_image_factory_urls.qemu
   values = {
     urls = {
-      disk_image = "https://factory.talos.dev/image/test-qemu-schematic/v1.14.8/nocloud-amd64.qcow2"
-      installer  = "factory.talos.dev/nocloud-installer/test-qemu-schematic:v1.14.8"
+      disk_image            = "https://factory.talos.dev/image/test-qemu-schematic/v1.14.8/nocloud-amd64.qcow2"
+      installer             = "factory.talos.dev/nocloud-installer/test-qemu-schematic:v1.14.8"
       disk_image_secureboot = "https://factory.talos.dev/image/test-qemu-schematic/v1.14.8/nocloud-amd64-secureboot.qcow2"
       installer_secureboot  = "factory.talos.dev/nocloud-installer-secureboot/test-qemu-schematic:v1.14.8"
     }
@@ -124,6 +124,13 @@ run "three_schedulable_control_planes" {
       one([for doc in split("\n---\n", node.machine_configuration) : yamldecode(doc)
         if try(yamldecode(doc).kind, "") == "KubeNetworkConfig"
       ]).podSubnets == [var.pod_network_cidr]
+      &&
+      one([for doc in split("\n---\n", node.machine_configuration) : yamldecode(doc)
+        if try(yamldecode(doc).kind, "") == "UserVolumeConfig"
+      ]).name == "local-path" &&
+      one([for doc in split("\n---\n", node.machine_configuration) : yamldecode(doc)
+        if try(yamldecode(doc).kind, "") == "UserVolumeConfig"
+      ]).volumeType == "directory"
     ])
     error_message = "Real Talos configuration must disable Flannel/kube-proxy and configure KubePrism, VIP and consistent pod IPAM."
   }

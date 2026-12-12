@@ -15,15 +15,24 @@ variable "cilium_version" {
   }
 }
 
+variable "enable_gateway_api" {
+  description = "Enable Gateway API only after the Gateway API CRDs have been installed."
+  type        = bool
+  default     = false
+}
+
 resource "helm_release" "cilium" {
   name       = "cilium"
   repository = "https://helm.cilium.io/"
   chart      = "cilium"
   version    = var.cilium_version
   namespace  = "kube-system"
-  values     = [file("${path.module}/cilium-values.yaml")]
-  wait       = true
-  timeout    = 900
+  values = [
+    file("${path.module}/cilium-values.yaml"),
+    yamlencode({ gatewayAPI = { enabled = var.enable_gateway_api } }),
+  ]
+  wait    = true
+  timeout = 900
 }
 
 output "cilium_version" {
