@@ -13,6 +13,8 @@ resource "routeros_routing_bgp_connection" "talos_peers" {
   templates     = [var.bgp_template_name]
   routing_table = "main"
   disabled      = !var.enable_peers
+  # Avoid the provider's 3m default exceeding Cilium's 90s hold timer.
+  keepalive_time = "30s"
 
   local {
     role    = "ibgp"
@@ -24,5 +26,9 @@ resource "routeros_routing_bgp_connection" "talos_peers" {
   }
   input {
     filter = routeros_routing_filter_rule.talos_in[each.key].chain
+  }
+  output {
+    default_originate = "always"
+    redistribute      = "connected,static"
   }
 }

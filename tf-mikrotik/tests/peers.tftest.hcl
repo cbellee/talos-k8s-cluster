@@ -4,6 +4,7 @@ variables {
   router_hosturl  = "https://router.example.test"
   router_username = "test"
   router_password = "test-not-a-credential"
+  enable_peers    = false
 }
 
 run "disabled_peers_with_scoped_imports" {
@@ -16,6 +17,9 @@ run "disabled_peers_with_scoped_imports" {
         peer.name == "peer-to-${name}" &&
         peer.instance == var.bgp_instance_name &&
         toset(peer.templates) == toset([var.bgp_template_name]) &&
+        peer.output[0].default_originate == "always" &&
+        peer.output[0].redistribute == "connected,static" &&
+        peer.keepalive_time == "30s" &&
         peer.local[0].address == var.router_address &&
         peer.remote[0].address == "${var.talos_nodes[name].address}/32" &&
         peer.input[0].filter == routeros_routing_filter_rule.talos_in[name].chain &&
@@ -23,7 +27,7 @@ run "disabled_peers_with_scoped_imports" {
         endswith(routeros_routing_filter_rule.talos_in[name].rule, "reject;")
       ])
     )
-    error_message = "Create only Talos peers with scoped inbound routes, disabled until explicit cutover."
+    error_message = "Create only Talos peers with scoped inbound routes, preserved outbound policy and Cilium-compatible keepalives, disabled until explicit cutover."
   }
 }
 

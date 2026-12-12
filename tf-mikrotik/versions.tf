@@ -2,8 +2,8 @@ terraform {
   required_version = ">= 1.9.0, < 2.0.0"
   required_providers {
     routeros = {
-      source  = "terraform-routeros/routeros"
-      version = "~> 1.99"
+      source  = "shinbunbun/routeros"
+      version = "= 2.2.0"
     }
   }
 }
