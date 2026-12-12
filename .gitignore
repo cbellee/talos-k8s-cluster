@@ -1,0 +1,15 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+*.tfvars
+*.tfvars.json
+*.auto.tfvars
+artifacts/
+.env
+.env.*
+!.env.example
+*.agekey
+crash.log
+crash.*.log

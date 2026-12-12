@@ -1,0 +1,22 @@
+bridge       = "br0"
+storage_pool = "default"
+
+cluster_name       = "talos-k8s-cluster"
+talos_version      = "v1.14.8"
+kubernetes_version = "1.36.6"
+
+api_vip        = "192.168.89.253"
+gateway_ip     = "192.168.89.1"
+dns_servers    = ["192.168.89.1"]
+netmask_prefix = 24
+
+control_planes = {
+  talos-cp-01 = { ip = "192.168.89.30", mac = "52:54:00:89:30:01", vcpu = 4, memory = 6144 }
+  talos-cp-02 = { ip = "192.168.89.31", mac = "52:54:00:89:30:02", vcpu = 4, memory = 6144 }
+  talos-cp-03 = { ip = "192.168.89.32", mac = "52:54:00:89:30:03", vcpu = 4, memory = 6144 }
+}
+
+pod_network_cidr = "10.244.0.0/16"
+service_cidr     = "10.96.0.0/12"
+disk_size_bytes  = 107374182400
+autostart        = true
