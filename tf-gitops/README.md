@@ -77,7 +77,11 @@ terraform -chdir=tf-gitops init -backend=false
 terraform -chdir=tf-gitops fmt -check
 terraform -chdir=tf-gitops validate
 terraform -chdir=tf-gitops test
+(cd tests/flux-health && go test ./...)
 ```
 
 Tests use mocked providers and a non-secret fixture, not the local age key or
-the running cluster.
+the running cluster. The Go test parses and evaluates the checked-in GatewayClass
+health expressions using the running kustomize-controller's Flux runtime version.
+Missing top-level status is a retried health-check error; only an Accepted=True
+condition for the current generation releases the platform readiness gate.

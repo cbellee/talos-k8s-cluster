@@ -17,6 +17,6 @@ spec:
   healthCheckExprs:
     - apiVersion: gateway.networking.k8s.io/v1
       kind: GatewayClass
-      failed: "has(status) && has(status.conditions) && status.conditions.exists(c, c.type == 'Accepted' && c.status == 'False' && c.observedGeneration == metadata.generation)"
-      current: "has(status) && has(status.conditions) && status.conditions.exists(c, c.type == 'Accepted' && c.status == 'True' && c.observedGeneration == metadata.generation)"
+      failed: "has(status.conditions) && status.conditions.exists(c, c.type == 'Accepted' && c.status == 'False' && has(c.observedGeneration) && c.observedGeneration == metadata.generation)"
+      current: "has(status.conditions) && status.conditions.exists(c, c.type == 'Accepted' && c.status == 'True' && has(c.observedGeneration) && c.observedGeneration == metadata.generation)"
   timeout: 5m
