@@ -1,15 +1,14 @@
 # Talos MikroTik peers
 
-This root manages only three new BGP connections and their inbound filters.
+This root manages three Talos BGP connections and their inbound filters.
 It references the existing `bgp-1` instance and `k8s-cluster-template` by name.
-Those shared objects remain owned by the original router Terraform stack.
-Never copy that stack's state or import the shared objects here.
+Those shared objects are managed separately. Do not import them into this root
+or use another stack's state.
 
 This root pins `shinbunbun/routeros` 2.2.0 for RouterOS 7.22+ BGP compatibility.
 The official provider's 1.99.1 release sends the removed `add-path-out` parameter
 even when it is not configured, causing peer updates to fail. The pinned fork
-omits that removed parameter when unset or at its default. The original router
-stack's provider and state are not changed.
+omits that removed parameter when unset or at its default.
 
 Connections use the router's `192.168.89.1` address and ASN 64512:
 
@@ -19,8 +18,13 @@ Connections use the router's `192.168.89.1` address and ASN 64512:
 | talos-cp-02 | 192.168.89.31 | 10.244.2.0/24 |
 | talos-cp-03 | 192.168.89.32 | 10.244.0.0/24 |
 
-Verify the actual pod CIDRs before applying, especially after recreating a
-cluster. Override `talos_nodes` if assignments differ:
+By default, the Kubernetes provider discovers actual PodCIDRs by node name
+before constructing the filters. Missing nodes, invalid/duplicate PodCIDRs or
+internal IPs that do not match `talos_nodes` stop the plan. The table shows
+the current assignments, not a required allocation order.
+
+To manage peers without Kubernetes discovery, explicitly set
+`discover_pod_cidrs = false` and provide verified `talos_nodes` assignments:
 
 ```bash
 kubectl --context=admin@talos-k8s-cluster get nodes \
@@ -29,7 +33,7 @@ kubectl --context=admin@talos-k8s-cluster get nodes \
 
 Each inbound filter accepts only service `/32` routes within `172.16.0.0/16`
 and that peer's exact pod CIDR, then rejects everything else. Connections
-explicitly preserve their existing `default-originate=always` and
+use `default-originate=always` and
 `redistribute=connected,static` outbound settings while referencing the shared
 template unchanged. Connections default to disabled until `enable_peers = true`
 is explicitly configured. Keepalives are explicitly 30 seconds, matching
@@ -97,7 +101,8 @@ Do not apply yet if the named connections already exist.
 
 ## Import peers added manually
 
-Find only the three new connection IDs in the router terminal:
+If the connections already exist outside this root's state, find their IDs in
+the router terminal. Skip imports for resources already managed by this root.
 
 ```routeros
 :put [/routing/bgp/connection find where name="peer-to-talos-cp-01"]
@@ -123,31 +128,12 @@ ports and connection options, and set the Cilium-compatible keepalive timer;
 review those changes before applying.
 With the default `enable_peers = false`, it also disables imported peers.
 Review all changes before approving; this root must not create, change or
-delete the shared instance/template or the old worker connections.
+delete the shared instance/template or unrelated connections.
 
-### Migrating an existing Talos router state
+## Enable peers
 
-If this root was initialized with `terraform-routeros/routeros`, securely back
-up its state before switching providers. Keep the existing resource IDs:
-
-```bash
-terraform -chdir=tf-mikrotik init -upgrade
-terraform -chdir=tf-mikrotik state replace-provider \
-  registry.terraform.io/terraform-routeros/routeros \
-  registry.terraform.io/shinbunbun/routeros
-terraform -chdir=tf-mikrotik init -upgrade
-terraform -chdir=tf-mikrotik plan
-```
-
-Do not repeat completed imports or apply saved plans created with the old
-provider. A partial apply may already have created the filter rules; review the
-new plan instead of recreating them.
-
-## Cutover
-
-Stop old-cluster workloads/Flux and disable the old worker BGP connections
-before enabling the new ones. The reused LoadBalancer pool and pod CIDRs
-overlap the old cluster; simultaneous advertisements are not a safe migration.
+Ensure the PodCIDRs and LoadBalancer pool do not overlap routes advertised
+by other systems.
 
 Set `enable_peers = true` in the ignored variables file, then:
 
@@ -156,7 +142,23 @@ terraform -chdir=tf-mikrotik plan
 terraform -chdir=tf-mikrotik apply
 ```
 
-No router apply is included in `deploy.sh` or Flux bootstrap.
+`deploy.sh` applies this root after Cilium and before Flux bootstrap, explicitly
+enabling discovery and the three peers. It retains Terraform approval prompts.
 On the router, inspect `/routing bgp session print detail` and
 `/routing route print detail where bgp`. Sessions require the Cilium BGP
 resources in the GitOps platform layer before they can establish.
+
+## DNS-controller API-SSL
+
+The DNS controller uses the binary API-SSL service on TCP 8729, not the
+Terraform HTTPS REST endpoint. Assign the router server certificate and limit
+access to the Talos nodes and Terraform runner:
+
+```routeros
+/ip service set [find where name="api-ssl"] certificate=talos-rest-https tls-version=only-1.2 available-from=192.168.89.30/32,192.168.89.31/32,192.168.89.32/32,192.168.88.108/32 disabled=no
+```
+
+Recheck the runner source address before applying. This does not change the
+separate plaintext `api` service or its clients. The DNS-controller user needs
+`read`, `write` and `api` permissions. Its SOPS-encrypted Secret includes the
+public router CA, mounted for mandatory certificate and host verification.

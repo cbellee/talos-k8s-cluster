@@ -1,220 +1,124 @@
-# Talos GitOps migration
+# Talos GitOps setup
 
-Target: `cbellee/talos-k8s-cluster`, branch `main`, entrypoint
-`gitops/clusters/talos-k8s-cluster`. Cilium's Helm release remains owned only
-by `tf-cilium`; Flux must not install a second copy.
+Flux reconciles `cbellee/talos-k8s-cluster`, branch `main`, from
+`gitops/clusters/talos-k8s-cluster`. [Terraform bootstrap](../tf-gitops/README.md)
+installs Flux and its credentials; Flux owns platform, TLS and applications.
+Cilium remains exclusively managed by [tf-cilium](../tf-cilium).
 
-This is a replacement-cluster cutover, not a simultaneous deployment.
-The pool remains `172.16.0.0/16`. DNS names use the explicitly selected
-`talos.internal.bellee.net` suffix, not the old cluster's names.
-There is no automatic traffic or DNS cutover for clients using old hostnames.
+Run [deploy.sh](../deploy.sh) from the prepared Linux host to provision and
+verify the complete setup. See [the root guide](../README.md) for prerequisites.
 
-## Layers and gates
+## Automatic dependency order
 
-| Flux Kustomization | Initial state | Contents/dependencies |
+All checked-in layers are enabled (`spec.suspend: false`). No activation edits
+or scripted Git commits changing suspension flags are needed.
+
+| Flux Kustomization | Contents | Readiness gate |
 | --- | --- | --- |
-| gateway-api-crds | Active | Gateway API v1.6.3 standard CRDs; pruning disabled |
-| platform | Suspended | Local-path, Dapr, cert-manager, monitoring, BGP/IPAM and DNS controller |
-| tls | Suspended | Internal CA and ClusterIssuer; depends on platform |
-| apps | Suspended | Colour servers, photo stack and Grafana Gateway; depends on platform, TLS and CRDs |
+| gateway-api-crds | Gateway API v1.6.3 standard CRDs; pruning disabled | Cilium GatewayClass accepted for its current generation |
+| platform | Local-path, Dapr, cert-manager, monitoring, BGP/IPAM and DNS controller | Depends on gateway-api-crds; waits for workloads |
+| tls | Internal CA and ClusterIssuer | Depends on platform |
+| apps | Colour servers, photo stack and Grafana Gateway | Depends on platform, tls and gateway-api-crds |
 
-The generated Flux files come from Flux CLI 2.9.1, not the old cluster's
-bootstrap output. Bootstrap installs controllers and the active CRD layer;
-it must not start applications or the DNS controller while gates are closed.
+During a fresh install, the entrypoint first installs Cilium without Gateway
+API. Terraform provisions `flux-system/sops-age` before bootstrapping Flux,
+which installs the pinned Gateway API CRDs. The entrypoint waits for their
+establishment, then reapplies Cilium with Gateway API enabled and restarts the
+agent/operator when required. The accepted GatewayClass releases the platform
+gate; TLS and apps follow through Flux dependencies.
 
-Grafana's Gateway is in the apps layer to avoid a dependency cycle between
-platform readiness and the TLS issuer that depends on platform readiness.
-Dapr's HelmRelease waits for the local-path HelmRelease.
+The Gateway API Kustomization uses explicit `healthChecks` and
+`healthCheckExprs`, not `wait: true`: Flux ignores explicit health checks when
+`wait` is enabled. The CRDs can therefore be installed while the readiness
+gate waits for Cilium, without allowing platform to start prematurely.
 
-## Storage, secrets and certificates
+Grafana's Gateway belongs to apps so platform readiness does not depend on
+the TLS issuer. Dapr's HelmRelease waits for the local-path HelmRelease.
+Flux reads remote Git, not local changes. Commit and push configuration changes
+before deploying; the entrypoint requires a clean checkout matching `origin/main`.
 
-- Talos configuration adds `UserVolumeConfig` named `local-path` with
-  `volumeType: directory`. It exposes `/var/mnt/local-path` from EPHEMERAL
-  without partitioning/formatting another disk. The provisioner uses that path.
-  Verify the volume is ready before resuming platform reconciliation.
-- Local-path and monitoring namespaces allow privileged pods because storage
-  helpers and node-exporter require host access. This exception is not added
-  to application namespaces.
-- No old PVC data is copied. Back up/restore required data before cutover.
-  The source photo HelmRelease uses `emptyDir` for RabbitMQ and blobemu; that
-  behavior is retained and data is lost when those pods are recreated.
-- The SOPS-encrypted Secrets retain their original credentials and public
-  recipient in `.sops.yaml`. The DNS-controller Secret additionally contains
-  the router's public CA; the obsolete `insecure` flag is removed.
-  Provision the matching age private key
-  as `flux-system/sops-age` out of band. Never commit the private key or
-  decrypt Secrets in place inside this repository.
-- The photo stack uses public GHCR images, so no image pull Secret is required.
-  Photo and resize are pinned to the published `1.0.0-117061d` builds; those
-  repositories do not supply a `latest` tag. Update the tags explicitly when
-  upgrading. No registry token or GitHub token is committed.
-  If the external `photo-api` GitRepository is private, configure its source
-  authentication too; the target repository's deploy key does not grant
-  access to another private repository automatically.
-- This migration deliberately creates a new internal root CA. Do not copy
-  the old CA Secret. Clients must trust the new root before using the HTTPS
-  endpoints; the public certificate can be exported after TLS reconciliation.
+## Storage and credentials
 
-## Before a clean rebuild
+- Talos provides `UserVolumeConfig` named `local-path`, with
+  `volumeType: directory`, at `/var/mnt/local-path` on EPHEMERAL. This storage
+  is node-local, not replicated or a backup.
+- Local-path and monitoring namespaces allow privileged pods for storage
+  helpers and node-exporter. Application namespaces do not receive this exception.
+- RabbitMQ and blobemu use `emptyDir`: their data is lost when their pods are
+  recreated. Arrange backups and persistent storage before relying on them
+  for durable application data.
+- SOPS-encrypted Secrets use the public recipient in
+  [`.sops.yaml`](../.sops.yaml). Configure the matching local age key path in
+  `tf-gitops/terraform.tfvars`. The entrypoint verifies both encrypted Secrets
+  can be decrypted without printing them; Terraform provisions the key as
+  `flux-system/sops-age`.
+- Terraform state contains the age private key and Flux SSH private key.
+  Protect state, plans and backups with access controls and encryption.
+  `sensitive` hides display but does not encrypt these files.
+- The GitHub token is used only by the runner to register a repository-scoped
+  deploy key. Flux uses that SSH key; it does not need the GitHub token.
+- Application and DNS-controller images are publicly pullable. Photo and
+  resize use `1.0.0-117061d`; the TLS-enabled DNS-controller image is pinned by
+  digest. Private images and external Git sources require their own credentials.
 
-Finish preparation without activating the migration:
+## Networking and router access
 
-- Commit and push the migration with platform, TLS and apps still suspended.
-- Have the existing SOPS age key available outside the repository. It does
-  not belong in Git or a Terraform variable file. Public images do not need
-  GHCR credentials.
-- Keep `enable_gateway_api = false` (or omit it) for the initial Cilium install.
-  A value of `true` retained from an earlier deployment must be reset before
-  installing into a fresh cluster without Gateway API CRDs.
-- Back up any old-cluster application data that must survive cutover. The
-  old cluster can keep running during the gated Flux/CRD bootstrap.
+The LoadBalancer pool is `172.16.0.0/16`; DNS names use
+`talos.internal.bellee.net`. The router stack discovers actual PodCIDRs before
+applying inbound filters, so allocation order after bootstrap is not assumed.
 
-The fresh Terraform deployment includes the Talos directory volume, so it
-does not need the separate configuration-only apply described below.
-Use its newly generated kubeconfig and talosconfig, not credentials merged
-from the previous cluster. Recheck node pod CIDRs before applying router filters.
+Keep the explicit read-only `/sys/fs/bpf` mount in
+[Cilium values](../tf-cilium/cilium-values.yaml). Talos owns this filesystem;
+the chart omits its default Envoy mount when `bpf.autoMount.enabled` is false.
+Without the explicit mount, Envoy cannot initialize policy resources and pod
+network creation can time out.
 
-## Preparation and review
+Prepare [router HTTPS and API-SSL access](../tf-mikrotik/README.md) before
+deployment. The DNS controller uses binary API-SSL on TCP 8729, not Terraform's
+HTTPS REST listener. Its encrypted Secret must contain credentials and the
+public router CA mounted by the Deployment. Certificate trust and hostname
+verification are mandatory.
 
-Run the following from the repository root and select its generated kubeconfig
-for subsequent Flux commands:
+The router uses `talos-rest-https` with TLS 1.2 and an API-SSL allowlist of
+`192.168.89.30/32`, `192.168.89.31/32`, `192.168.89.32/32` and the Linux runner
+`192.168.88.108/32`. Keep the runner's DHCP address stable or update the allowlist.
+The DNS user needs `read`, `write` and `api` permissions. No private router key
+belongs in Git. Shared BGP objects and router management-service configuration
+are prerequisites, not resources owned by the peers stack.
+
+## Client CA trust
+
+The entrypoint waits for the internal CA and issuer, then exports only the
+public root certificate to a uniquely named file under the ignored
+`tf-k8s-cluster/artifacts` directory. It verifies HTTPS with that CA without
+changing the runner's system trust store.
+
+Install the printed public certificate in the trust stores of clients accessing
+the applications:
+
+- **Ubuntu:** copy it to `/usr/local/share/ca-certificates/talos-internal-ca.crt`
+  and run `sudo update-ca-certificates`.
+- **macOS:** import it into Keychain Access's **System** keychain, then set the
+  imported certificate's **Trust** to **Always Trust**. Restart the browser.
+
+Never export `tls.key` for client trust. Monitor certificate expiry; a renewed
+root must also be distributed to clients.
+
+To export another copy, preserve existing certificates:
 
 ```bash
 export KUBECONFIG="$PWD/tf-k8s-cluster/artifacts/kubeconfig"
-kubectl config current-context
-```
-
-1. Commit and push the reviewed migration files. Flux reads remote Git, not
-   local changes. Keep `suspend: true` in platform, TLS and apps initially.
-2. Apply the Talos directory-volume configuration through the cluster root:
-
-   ```bash
-   terraform -chdir=tf-k8s-cluster plan
-   terraform -chdir=tf-k8s-cluster apply
-   export TALOSCONFIG="$PWD/tf-k8s-cluster/artifacts/talosconfig"
-   talosctl -n 192.168.89.30,192.168.89.31,192.168.89.32 get volumestatus
-   ```
-
-   Review that only configuration changes are planned. Stop if VMs, existing
-   disks or secrets would be replaced. Do not reset or bootstrap etcd again.
-3. Configure/import the new router peers as documented in
-   [tf-mikrotik](../tf-mikrotik/README.md), initially disabled.
-4. Back up application data and prepare to stop the old cluster's
-   GitOps/workloads and BGP advertisements at cutover. Do not destroy old
-   disks. The old nodes must not continue advertising `10.244.0.0/16` subnets
-   or reused service addresses when the new platform layer is activated.
-
-## Bootstrap Flux and Gateway API
-
-The helper fixes kubeconfig to the generated Talos file and refuses another
-context. It installs resources and writes bootstrap commits to GitHub, so run
-it only after reviewing and pushing the migration:
-
-```bash
-export GITHUB_TOKEN="$(gh auth token)"
-./gitops/scripts/bootstrap_flux.sh
-```
-
-Provision the matching existing age key after `flux-system` exists, using a
-key file outside the repository:
-
-```bash
-kubectl --context=admin@talos-k8s-cluster -n flux-system create secret generic sops-age \
-  --from-file=age.agekey="$HOME/.config/sops/age/keys.txt" \
-  --dry-run=client -o yaml |
-  kubectl --context=admin@talos-k8s-cluster apply -f -
-```
-
-Skip this step for the current public images. If you later use private images,
-set `photoApi.imagePullSecrets` and/or `resizeApi.imagePullSecrets` in the
-HelmRelease values to `[{name: ghcr-pull-secret}]`, then provision that Secret
-before resuming apps. If Docker already has working GHCR credentials in its
-default configuration, copy only that registry entry, not credentials for
-other registries. These commands do not start apps:
-
-```bash
 set -o pipefail
-kubectl --context=admin@talos-k8s-cluster create namespace photo \
-  --dry-run=client -o yaml |
-  kubectl --context=admin@talos-k8s-cluster apply -f -
-
-jq -e '.auths["ghcr.io"] | select(.auth != null) | {auths: {"ghcr.io": .}}' \
-  "$HOME/.docker/config.json" |
-  kubectl --context=admin@talos-k8s-cluster -n photo create secret generic ghcr-pull-secret \
-    --type=kubernetes.io/dockerconfigjson \
-    --from-file=.dockerconfigjson=/dev/stdin --dry-run=client -o yaml |
-  kubectl --context=admin@talos-k8s-cluster apply -f -
+ca_file="$(mktemp "$PWD/tf-k8s-cluster/artifacts/internal-ca.XXXXXX.crt")"
+kubectl -n cert-manager get secret internal-ca \
+  -o jsonpath='{.data.tls\.crt}' |
+  base64 --decode > "$ca_file"
+openssl x509 -in "$ca_file" -noout -subject -issuer -dates -fingerprint -sha256
 ```
 
-This requires a stored `auth` entry, not a Docker credential helper. If it is
-absent, authenticate Docker to GHCR first with a token permitted to pull the
-photo and resize images. Never print or commit the token or Secret manifest.
+## Addresses and routine checks
 
-Check `flux get kustomizations -A` for `gateway-api-crds` readiness.
-The Terraform Cilium values explicitly mount Talos's existing `/sys/fs/bpf`
-into Envoy read-only with host-to-container propagation. Keep this mount:
-the chart omits its default Envoy BPF mount when `bpf.autoMount.enabled` is
-false, which prevents Envoy policy initialization and can block pod networking.
-Then add `enable_gateway_api = true` to the ignored
-`tf-cilium/terraform.tfvars` and apply:
-
-```bash
-terraform -chdir=tf-cilium plan
-terraform -chdir=tf-cilium apply
-kubectl --context=admin@talos-k8s-cluster -n kube-system rollout restart deployment/cilium-operator
-kubectl --context=admin@talos-k8s-cluster -n kube-system rollout restart daemonset/cilium
-kubectl --context=admin@talos-k8s-cluster -n kube-system rollout status deployment/cilium-operator --timeout=5m
-kubectl --context=admin@talos-k8s-cluster -n kube-system rollout status daemonset/cilium --timeout=5m
-kubectl --context=admin@talos-k8s-cluster get gatewayclass cilium
-```
-
-Persist the variable in the ignored file: a one-time `-var` flag alone would
-allow a later `deploy.sh` run to disable Gateway API again.
-
-## Resume the cutover layers
-
-The DNS controller requires a separately published TLS-enabled image, pinned
-by digest, and the public router CA mounted from its encrypted Secret. It
-connects to the binary API-SSL service on port 8729, not the HTTPS REST listener
-used by Terraform. Certificate trust and host verification are mandatory.
-Configure API-SSL with the existing `talos-rest-https` certificate and TLS 1.2,
-allowing only `192.168.89.30/32`, `192.168.89.31/32`, `192.168.89.32/32` and the
-Ubuntu runner `192.168.88.108/32`. The runner's DHCP address must remain stable
-or the allowlist must be updated. This does not disable the separate plaintext
-API service used by other clients. The DNS user needs `read`, `write` and `api`
-permissions; REST-only permissions are insufficient.
-
-After confirming old advertisements are stopped and required secrets exist:
-
-1. Enable/apply the new router peers after stopping the old advertisements.
-   Sessions can remain pending until the platform layer configures Cilium.
-2. Change platform's `spec.suspend` to `false` in
-   `clusters/talos-k8s-cluster/infrastructure.yaml`; commit and push.
-3. Wait for `platform` to become Ready and verify all three BGP sessions.
-4. Change TLS's suspend flag to `false`; commit, push and wait for `tls` to
-   become Ready. Export the new root's public certificate and distribute it
-   to clients before relying on HTTPS:
-
-   ```bash
-   kubectl --context=admin@talos-k8s-cluster -n cert-manager get secret internal-ca \
-     -o jsonpath='{.data.tls\.crt}' |
-     base64 --decode > tf-k8s-cluster/artifacts/internal-ca.crt
-   openssl x509 -in tf-k8s-cluster/artifacts/internal-ca.crt \
-     -noout -subject -issuer -fingerprint -sha256
-   ```
-
-   Only the public certificate is exported; never export `tls.key` for
-   client trust. The artifacts directory is excluded from Git.
-5. Change apps' suspend flag to `false`; commit, push and wait for `apps`.
-
-Declare these changes in Git. A manual `flux resume` alone can be undone by
-the parent reconciliation while Git still says `suspend: true`.
-
-## Addresses and checks
-
-The requested service addresses are pinned from the supplied router export:
-
-| Endpoint | IP |
+| Endpoint | LoadBalancer IP |
 | --- | --- |
 | colourserver-blue | 172.16.0.0 |
 | colourserver-green | 172.16.0.1 |
@@ -224,17 +128,21 @@ The requested service addresses are pinned from the supplied router export:
 | colourserver-green.gateway | 172.16.0.5 |
 | photo | 172.16.0.6 |
 
-Each name uses the `talos.internal.bellee.net` suffix. Both colour Gateway
-manifests are included so their existing addresses have declared owners.
+Each name has the `talos.internal.bellee.net` suffix. HTTPS is exposed through
+the colourserver Gateway names, Grafana and photo. The colourserver Services
+also expose HTTP directly; the photo-api Service exposes port 8080.
 
 ```bash
+export KUBECONFIG="$PWD/tf-k8s-cluster/artifacts/kubeconfig"
 flux get kustomizations -A
 flux get helmreleases -A
-kubectl --context=admin@talos-k8s-cluster get ciliumbgppeerconfigs,ciliumbgpclusterconfigs,ciliumbgpadvertisements
-kubectl --context=admin@talos-k8s-cluster get services,gateway,httproute -A
+kubectl get pods -A
+kubectl get ciliumbgpnodeconfigs -o yaml
+kubectl get services,gateway,httproute,certificates -A
+dig @192.168.89.1 photo.talos.internal.bellee.net +short
+curl --cacert /path/to/internal-ca.crt https://photo.talos.internal.bellee.net/
 ```
 
-Check router route filters, DNS answers and HTTPS using the trusted root CA.
-LoadBalancer allocation alone does not establish router reachability.
-No original router objects, old-cluster workloads, or CA trust settings are
-changed automatically by this port.
+The entrypoint checks three established BGP sessions, seven router DNS records
+and four HTTPS Gateway responses. LoadBalancer allocation alone does not
+establish router reachability.

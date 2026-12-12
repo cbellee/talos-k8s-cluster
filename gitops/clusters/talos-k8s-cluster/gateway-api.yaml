@@ -10,5 +10,13 @@ spec:
     kind: GitRepository
     name: flux-system
   path: ./gitops/crds/gateway-api
-  wait: true
+  healthChecks:
+    - apiVersion: gateway.networking.k8s.io/v1
+      kind: GatewayClass
+      name: cilium
+  healthCheckExprs:
+    - apiVersion: gateway.networking.k8s.io/v1
+      kind: GatewayClass
+      failed: "has(status) && has(status.conditions) && status.conditions.exists(c, c.type == 'Accepted' && c.status == 'False' && c.observedGeneration == metadata.generation)"
+      current: "has(status) && has(status.conditions) && status.conditions.exists(c, c.type == 'Accepted' && c.status == 'True' && c.observedGeneration == metadata.generation)"
   timeout: 5m

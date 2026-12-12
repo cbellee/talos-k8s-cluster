@@ -1,15 +1,10 @@
 # Talos Kubernetes cluster
 
-Terraform/libvirt sibling of `../k8s-cluster`, replacing Ubuntu, cloud-init
-provisioning, SSH, Ansible and kubeadm with Talos Linux. This is a new cluster,
-not an in-place OS conversion. Terraform provisions Talos and Cilium.
-[GitOps migration](./gitops/README.md) includes the staged platform/application
-port and a separate [peers-only router stack](./tf-mikrotik/README.md).
-
-No source Terraform state, plaintext credentials, private keys, environment
-files, generated output, Git history, or existing VM disks are copied.
-The original SOPS-encrypted application Secrets are retained as ciphertext.
-The Ubuntu cluster is untouched.
+Three-node Talos Linux Kubernetes cluster on KVM/libvirt. Terraform provisions
+the VMs, Talos configuration and Cilium. [Flux GitOps](./gitops/README.md)
+manages platform services, TLS and applications. A separate
+[MikroTik stack](./tf-mikrotik/README.md) manages BGP peers and inbound filters.
+Run `./deploy.sh` to coordinate the Terraform stages and verify the full setup.
 
 ## Topology
 
@@ -35,7 +30,13 @@ The Ubuntu cluster is untouched.
   initialization and destroy-order problems. No targeted apply is needed.
 - [Cilium values](./tf-cilium/cilium-values.yaml): kube-proxy replacement,
   Kubernetes IPAM, Talos-owned cgroup/BPF mounts, no `SYS_MODULE`, KubePrism
-  at `localhost:7445`, two operators, Hubble and BGP capability.
+  at `localhost:7445`, two operators, Hubble, BGP and an explicit read-only
+  BPF filesystem mount for Envoy.
+- [tf-mikrotik](./tf-mikrotik): three BGP peer connections and filters;
+  actual PodCIDRs are discovered through Kubernetes. Shared router
+  instance/template configuration is managed separately.
+- [tf-gitops](./tf-gitops): SOPS key provisioning, a repository-scoped GitHub
+  deploy key and Flux bootstrap. Flux owns the platform, TLS and app resources.
 
 Talos boots from a signed Image Factory NoCloud Secure Boot qcow2 image with
 the guest-agent extension already installed. UEFI starts with an empty key
@@ -47,7 +48,7 @@ Firmware features are ordered as libvirt returns them (`enrolled-keys` before
 A credential-free `cidata` ISO supplies static
 networking during maintenance mode. The Talos provider then applies the full
 configuration over the node API. The libvirt virtio agent channel is explicitly
-present. This is not an Ubuntu cloud-init image; no shell, SSH or apt is used.
+present. Talos is managed through its API; no shell, SSH or package manager is used.
 The three machine configurations disable Flannel and kube-proxy before
 bootstrap, enable workload scheduling, and configure the same API VIP.
 Scheduling is enabled by removing the control-plane taint in `KubeNodeConfig`,
@@ -60,11 +61,12 @@ Talos 1.14 documents. Static `HostnameConfig` documents explicitly set
 - Linux host with KVM/libvirt, QEMU, UEFI/OVMF firmware, an existing writable
   libvirt pool (`default`) and existing bridge (`br0`).
 - Terraform >=1.9, compatible `kubectl` (1.36.x) and `talosctl` (1.14.x).
-  Helm CLI is only needed for local chart rendering checks.
-- Host capacity for 12 additional vCPUs, 18 GiB RAM and three 100 GiB virtual
-  disks plus the base image, alongside the existing Ubuntu cluster.
+  Deployment also uses Git, jq, SOPS, OpenSSL, curl and dig.
+  Helm and Flux CLIs are useful for diagnostics but not required by `deploy.sh`.
+- Host capacity for 12 vCPUs, 18 GiB RAM and three 100 GiB virtual
+  disks plus the base image.
 - Reserve/exclude `.30` through `.32` and `.253` from DHCP and verify no other devices
-  use them. The proposed MACs must also be unused.
+  use them. The configured MACs must also be unused.
 - The Terraform runner must reach each node's TCP 50000 and API TCP 6443,
   including the VIP. Node-to-node traffic must permit Talos discovery, etcd,
   Kubernetes and Cilium VXLAN (UDP 8472). Keep node management ports on the
@@ -74,8 +76,20 @@ Talos 1.14 documents. Static `HostnameConfig` documents explicitly set
   `192.168.89.254`; do not assign that address to the cluster VIP.
 - Internet access to Terraform Registry, Talos Image Factory, container
   registries and the Cilium chart repository.
+- An initialized GitHub repository containing the committed setup on `main`,
+  with local `main` matching `origin/main`. The GitHub token needs repository
+  contents and deploy-key administration permissions. Terraform creates a
+  repository-scoped SSH key; the GitHub token is not stored in the cluster.
+- A local age key matching `.sops.yaml`, and the DNS-controller and Grafana
+  Secrets encrypted for that key. The DNS-controller Secret must contain
+  credentials and the public CA for this router.
+- Prepared router HTTPS/API-SSL services and shared BGP instance/template;
+  see [router prerequisites](./tf-mikrotik/README.md). Management-service setup,
+  host preparation and installing the public application CA in client trust
+  stores remain external steps.
 
-Terraform does not change host networking, router configuration or DHCP.
+The cluster and Cilium roots do not change host networking, router configuration
+or DHCP. Router peer changes require a separate `tf-mikrotik` apply.
 Review permissions on the libvirt pool before applying.
 
 ## Validate without deploying
@@ -91,30 +105,66 @@ terraform -chdir=tf-cilium init -backend=false
 terraform -chdir=tf-cilium fmt -check
 terraform -chdir=tf-cilium validate
 terraform -chdir=tf-cilium test
+terraform -chdir=tf-mikrotik init -backend=false
+terraform -chdir=tf-mikrotik validate
+terraform -chdir=tf-mikrotik test
+terraform -chdir=tf-gitops init -backend=false
+terraform -chdir=tf-gitops validate
+terraform -chdir=tf-gitops test
+python3 -m unittest discover -s tests -v
 ```
 
-Tests mock hypervisor and remote Talos/Helm operations. They generate real
+Tests mock hypervisor and remote Talos/Helm/Kubernetes/GitHub/Flux operations.
+The deployment tests run against stub commands, not the live cluster.
+Cluster tests generate real
 Talos secrets/configurations locally in isolated test state and never create
 VMs, bootstrap a real cluster, write access configs or install Cilium.
 
-## Deploy only after explicit approval
+## Deploy
+
+Configure the ignored variables files once; do not overwrite configured files:
 
 ```bash
 umask 077
-cp tf-k8s-cluster/terraform.tfvars.example tf-k8s-cluster/terraform.tfvars
+test -e tf-k8s-cluster/terraform.tfvars ||
+  cp tf-k8s-cluster/terraform.tfvars.example tf-k8s-cluster/terraform.tfvars
+test -e tf-mikrotik/terraform.tfvars ||
+  cp tf-mikrotik/terraform.tfvars.example tf-mikrotik/terraform.tfvars
+test -e tf-gitops/terraform.tfvars ||
+  cp tf-gitops/terraform.tfvars.example tf-gitops/terraform.tfvars
 # Review addressing, resources and host settings before proceeding.
+export GITHUB_TOKEN="$(gh auth token)"
 ./deploy.sh
 ```
 
-[deploy.sh](./deploy.sh) initializes and applies the cluster first, then Cilium.
+[deploy.sh](./deploy.sh) checks published Git state and SOPS decryption, then:
+
+1. Applies the Talos infrastructure and waits for authenticated API readiness.
+2. Installs Cilium, enabling Gateway API only if its CRDs already exist.
+3. Applies enabled router peers with the actual Kubernetes-assigned PodCIDRs.
+4. Provisions the SOPS key and bootstraps Flux through Terraform.
+5. Waits for Gateway API CRDs; enables Cilium Gateway API if needed.
+6. Waits for platform, BGP, TLS and apps in dependency order.
+7. Exports a uniquely named public CA certificate and checks seven DNS records
+   and four HTTPS Gateway endpoints.
+
 Each apply displays its plan and requests approval when changes are needed;
 the script does not use `-auto-approve`. It stops on the first failure and can
 be run from any working directory. After resolving a failure, rerun it to
-reconcile both stages. The two Terraform states remain separate.
+reconcile the stages. Each Terraform root retains separate state; dependencies
+are sequenced outside Terraform to avoid first-plan provider initialization
+against a cluster that does not exist yet. Bootstrap commits generated Flux
+files; the script fast-forwards local Git afterward without rewriting user work.
 Before starting Cilium, the script uses `kubectl` and the generated kubeconfig
 to wait up to five minutes for the API VIP's authenticated `/readyz` check.
 Failed checks are reported and retried; a timeout stops deployment without
-starting the Cilium stage. It does not wait for Node Ready, which requires CNI.
+starting the Cilium stage. It waits for Node Ready only after Cilium is installed.
+
+The checked-in Flux dependencies activate all layers automatically; no manual
+suspend-flag edits are required. The script refuses to take over an existing
+Flux namespace absent from the bootstrap root's state. See
+[bootstrap ownership](./tf-gitops/README.md) before adopting an existing setup.
+Do not delete Terraform state to force a fresh deployment.
 
 NoCloud seed volumes leave their format unspecified because libvirt detects
 the uploaded content as ISO. Pinning them to `raw` causes a provider
@@ -122,22 +172,7 @@ inconsistent-result error after upload. If an apply fails partway through,
 retain the existing state and disks; review the next plan before approving
 any replacements.
 
-### Recovering the initial non-Secure-Boot deployment
-
-This migration is only for the initial failed deployment, before bootstrap.
-It is not a conversion procedure for an existing cluster.
-
-The `removed` blocks forget the original base and node volumes without deleting
-their files. New volumes use `-secureboot` names. Existing VM definitions are
-updated to attach those fresh disks and use fresh `-secureboot_VARS.fd` NVRAM
-files; the previous disk and NVRAM files remain on the host. Retained volumes
-are no longer managed by Terraform and must not be deleted while needed.
-
-Review the cluster plan before applying: expect four old volumes to be
-forgotten, four signed-image volumes to be created, and three VM definitions
-to be updated in place. The libvirt provider stops and restarts the VMs for
-these updates. No existing system disks or VM domains should be destroyed.
-Do not remove the `removed` blocks until every affected state has migrated.
+### Verify the cluster
 
 After deployment, verify Secure Boot using the generated Talos configuration:
 
@@ -185,22 +220,23 @@ run `cilium status --wait` and `cilium connectivity test
 cross-node networking, DNS, services and policies. Connectivity tests create
 temporary test workloads; they are not part of provisioning.
 
-## Isolation, maintenance and staged migration
+## Operations and maintenance
 
-- Infrastructure deployment does not bootstrap Flux or apply router changes.
-  Follow [the GitOps cutover procedure](./gitops/README.md). Platform, TLS and
-  application reconciliation start suspended; the old pool is reused only
-  after stopping old-cluster advertisements.
-- Gateway API stays disabled until Flux installs the pinned CRDs and
-  `enable_gateway_api` is explicitly set in the Cilium Terraform root.
+- `deploy.sh` coordinates Terraform, router peers and Flux bootstrap. Individual
+  Terraform roots can still be planned/applied separately; follow
+  [the GitOps dependency order](./gitops/README.md).
+- The entrypoint explicitly selects Cilium's `enable_gateway_api` value on each
+  apply. For standalone Cilium applies on a configured cluster, persist
+  `enable_gateway_api = true` in its ignored variables file or pass
+  `-var=enable_gateway_api=true` to avoid disabling Gateway API.
 - Local-path storage uses the Talos-managed directory `/var/mnt/local-path`
   on the existing EPHEMERAL filesystem; it does not allocate/format another
-  partition. It remains node-local, not replicated or a backup. Existing
-  Ubuntu volumes and application data are not migrated.
-- Pod/service CIDRs match the original defaults but are local to each cluster.
-  Reallocate them before adding pod routing or multi-cluster connectivity.
+  partition. It remains node-local, not replicated or a backup.
+- Pod CIDRs use `10.244.0.0/16`, service CIDRs use `10.96.0.0/12`, and
+  LoadBalancer addresses use `172.16.0.0/16`. Avoid overlapping allocations
+  in connected networks.
 - Terraform state contains **private keys and cluster-admin credentials**.
-  `sensitive` hides display; it does not encrypt state. Protect both states,
+  `sensitive` hides display; it does not encrypt state. Protect all states,
   backups, saved plans and generated configs; use an encrypted, access-controlled
   backend before long-term use. Lock files should be committed.
 - VM domains, system/base disks and Talos secrets have `prevent_destroy`
@@ -218,15 +254,13 @@ temporary test workloads; they are not part of provisioning.
 - Teardown is destructive and never automatic: back up applications and etcd,
   explicitly approve it, destroy the Cilium stage first, then deliberately
   remove the infrastructure protection guards before destroying that stage.
-  Do not point this project at the Ubuntu Terraform state or import its VMs.
+  Preserve unrelated VM domains, disks and Terraform states on the shared host.
 
 ## Inspiration and references
 
-This adapts the existing local Terraform/libvirt structure, informed by the
-three-node scheduling/VIP approach in
+The three-node scheduling/VIP approach is informed by
 [prateekjaindev/homelab](https://github.com/prateekjaindev/homelab) and its
 [Talos blog post](https://blog.prateekjain.dev/building-a-3-node-highly-available-kubernetes-homelab-with-talos-linux-0372066fe49c).
-It does not copy that repository's manifests.
 
 - [Talos NoCloud networking](https://docs.siderolabs.com/talos/v1.14/platform-specific-installations/cloud-platforms/nocloud)
 - [Talos Secure Boot](https://docs.siderolabs.com/talos/v1.14/platform-specific-installations/bare-metal-platforms/secureboot)

@@ -1,0 +1,4 @@
+# GITHUB_TOKEN is read from the environment, not this file.
+github_owner      = "cbellee"
+github_repository = "talos-k8s-cluster"
+sops_age_key_path = "~/.config/sops/age/keys.txt"

@@ -7,6 +7,8 @@ spec:
   suspend: false
   interval: 10m
   prune: true
+  dependsOn:
+    - name: gateway-api-crds
   decryption:
     provider: sops
     secretRef:

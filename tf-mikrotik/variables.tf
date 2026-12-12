@@ -19,13 +19,13 @@ variable "router_ca_certificate" {
 }
 
 variable "bgp_instance_name" {
-  description = "Existing instance owned by the original router stack; never recreated here."
+  description = "Existing shared instance managed separately; never recreated here."
   type        = string
   default     = "bgp-1"
 }
 
 variable "bgp_template_name" {
-  description = "Existing template owned by the original router stack."
+  description = "Existing shared template managed separately."
   type        = string
   default     = "k8s-cluster-template"
 }
@@ -41,7 +41,7 @@ variable "router_address" {
 }
 
 variable "enable_peers" {
-  description = "Enable only after old cluster advertisements for overlapping networks are stopped."
+  description = "Enable peer sessions after verifying that advertised networks do not overlap other systems."
   type        = bool
   default     = false
 }
@@ -77,4 +77,15 @@ variable "talos_nodes" {
     )
     error_message = "Provide exactly three distinct IPv4 node addresses and IPv4 pod CIDRs."
   }
+}
+
+variable "cluster_name" {
+  type    = string
+  default = "talos-k8s-cluster"
+}
+
+variable "discover_pod_cidrs" {
+  description = "Read actual node PodCIDRs from Kubernetes instead of using the configured fallback assignments."
+  type        = bool
+  default     = true
 }
