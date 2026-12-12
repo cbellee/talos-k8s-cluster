@@ -151,6 +151,10 @@ absent, authenticate Docker to GHCR first with a token permitted to pull the
 photo and resize images. Never print or commit the token or Secret manifest.
 
 Check `flux get kustomizations -A` for `gateway-api-crds` readiness.
+The Terraform Cilium values explicitly mount Talos's existing `/sys/fs/bpf`
+into Envoy read-only with host-to-container propagation. Keep this mount:
+the chart omits its default Envoy BPF mount when `bpf.autoMount.enabled` is
+false, which prevents Envoy policy initialization and can block pod networking.
 Then add `enable_gateway_api = true` to the ignored
 `tf-cilium/terraform.tfvars` and apply:
 

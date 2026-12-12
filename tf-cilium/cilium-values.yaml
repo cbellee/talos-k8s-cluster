@@ -14,6 +14,15 @@ bpf:
   autoMount:
     enabled: false
 
+envoy:
+  extraHostPathMounts:
+    - name: talos-bpf
+      mountPath: /sys/fs/bpf
+      hostPath: /sys/fs/bpf
+      hostPathType: Directory
+      readOnly: true
+      mountPropagation: HostToContainer
+
 securityContext:
   capabilities:
     ciliumAgent:

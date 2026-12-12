@@ -1,5 +1,9 @@
 mock_provider "helm" {}
 
+variables {
+  enable_gateway_api = false
+}
+
 run "talos_compatible_cilium" {
   command = plan
 
@@ -14,6 +18,14 @@ run "talos_compatible_cilium" {
       !yamldecode(helm_release.cilium.values[0]).cgroup.autoMount.enabled &&
       yamldecode(helm_release.cilium.values[0]).cgroup.hostRoot == "/sys/fs/cgroup" &&
       !yamldecode(helm_release.cilium.values[0]).bpf.autoMount.enabled &&
+      yamldecode(helm_release.cilium.values[0]).envoy.extraHostPathMounts == [{
+        name             = "talos-bpf"
+        mountPath        = "/sys/fs/bpf"
+        hostPath         = "/sys/fs/bpf"
+        hostPathType     = "Directory"
+        readOnly         = true
+        mountPropagation = "HostToContainer"
+      }] &&
       !contains(yamldecode(helm_release.cilium.values[0]).securityContext.capabilities.ciliumAgent, "SYS_MODULE") &&
       !contains(yamldecode(helm_release.cilium.values[0]).securityContext.capabilities.cleanCiliumState, "SYS_MODULE") &&
       yamldecode(helm_release.cilium.values[0]).operator.replicas == 2 &&
