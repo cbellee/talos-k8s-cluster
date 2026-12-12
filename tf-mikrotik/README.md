@@ -143,7 +143,9 @@ terraform -chdir=tf-mikrotik apply
 ```
 
 `deploy.sh` applies this root after Cilium and before Flux bootstrap, explicitly
-enabling discovery and the three peers. It retains Terraform approval prompts.
+enabling discovery and the three peers. Deployment applies use `-auto-approve`;
+review configuration before running the entrypoint. Direct Terraform commands
+still request approval unless you explicitly pass that flag.
 On the router, inspect `/routing bgp session print detail` and
 `/routing route print detail where bgp`. Sessions require the Cilium BGP
 resources in the GitOps platform layer before they can establish.

@@ -148,8 +148,9 @@ export GITHUB_TOKEN="$(gh auth token)"
 7. Exports a uniquely named public CA certificate and checks seven DNS records
    and four HTTPS Gateway endpoints.
 
-Each apply displays its plan and requests approval when changes are needed;
-the script does not use `-auto-approve`. It stops on the first failure and can
+Each apply displays its plan and applies changes automatically using
+`-auto-approve`, without asking for confirmation. Review configuration before
+running the script. It stops on the first failure and can
 be run from any working directory. After resolving a failure, rerun it to
 reconcile the stages. Each Terraform root retains separate state; dependencies
 are sequenced outside Terraform to avoid first-plan provider initialization

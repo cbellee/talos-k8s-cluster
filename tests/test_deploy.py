@@ -138,11 +138,11 @@ class DeployTests(unittest.TestCase):
         result, calls, certificate = self.run_deploy()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.applies(calls), [
-            ("tf-k8s-cluster", []),
-            ("tf-cilium", ["-var=enable_gateway_api=false"]),
-            ("tf-mikrotik", ["-var=discover_pod_cidrs=true", "-var=enable_peers=true"]),
-            ("tf-gitops", []),
-            ("tf-cilium", ["-var=enable_gateway_api=true"]),
+            ("tf-k8s-cluster", ["-auto-approve"]),
+            ("tf-cilium", ["-auto-approve", "-var=enable_gateway_api=false"]),
+            ("tf-mikrotik", ["-auto-approve", "-var=discover_pod_cidrs=true", "-var=enable_peers=true"]),
+            ("tf-gitops", ["-auto-approve"]),
+            ("tf-cilium", ["-auto-approve", "-var=enable_gateway_api=true"]),
         ])
         enabled = next(i for i, call in enumerate(calls) if "-var=enable_gateway_api=true" in call)
         established = [i for i, call in enumerate(calls) if "--for=condition=Established" in call]
@@ -161,7 +161,7 @@ class DeployTests(unittest.TestCase):
         result, calls, _ = self.run_deploy("existing")
         self.assertEqual(result.returncode, 0, result.stderr)
         cilium = [args for stage, args in self.applies(calls) if stage == "tf-cilium"]
-        self.assertEqual(cilium, [["-var=enable_gateway_api=true"]])
+        self.assertEqual(cilium, [["-auto-approve", "-var=enable_gateway_api=true"]])
         self.assertFalse(any("restart" in call for call in calls))
 
     def test_partial_bootstrap_resumes(self):

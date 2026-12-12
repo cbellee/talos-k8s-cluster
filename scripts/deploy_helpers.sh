@@ -7,7 +7,7 @@ apply_stage() {
     local stage="$1"
     shift
     printf '\n=== Deploying %s ===\n' "$stage"
-    terraform -chdir="$repo_dir/$stage" apply "$@"
+    terraform -chdir="$repo_dir/$stage" apply -auto-approve "$@"
 }
 
 check_flux_ownership() {
