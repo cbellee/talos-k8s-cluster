@@ -40,21 +40,23 @@ for secret in "$repo_dir/gitops/platform/mikrotik-dns-controller/secret.yaml" \
         SOPS_AGE_KEY_FILE="$age_key" sops --decrypt "$secret" >/dev/null
 done
 
-if [[ -f "$KUBECONFIG" ]]; then
-    namespace="$(kubectl --request-timeout=10s get namespace flux-system --ignore-not-found -o name)"
-    if [[ -n "$namespace" ]]; then
-        bootstrap_state="$(terraform -chdir="$repo_dir/tf-gitops" state list)" ||
-            fail "Existing Flux namespace has no readable bootstrap state. Review ownership before deploying."
-        if ! grep -Fxq 'kubernetes_namespace_v1.flux_system' <<< "$bootstrap_state"; then
-            fail "Existing Flux is not managed by tf-gitops. Review and import its resources before using this entrypoint; no cluster changes were applied."
-        fi
-    fi
+managed_cluster="$(terraform -chdir="$repo_dir/tf-k8s-cluster" show -json |
+    jq -r 'any(.values.root_module.resources[]?; .type == "libvirt_domain" and .name == "node")')"
+ownership_checked=false
+if [[ -f "$KUBECONFIG" && "$managed_cluster" == true ]]; then
+    check_flux_ownership
+    ownership_checked=true
+elif [[ -f "$KUBECONFIG" ]]; then
+    printf 'No managed VMs in infrastructure state; retaining the old kubeconfig until infrastructure recreates it.\n'
 fi
 
 apply_stage tf-k8s-cluster
 wait_for_api
 [[ "$(kubectl config current-context)" == admin@talos-k8s-cluster ]] ||
     fail "Refusing deployment to an unexpected kubeconfig context."
+if [[ "$ownership_checked" == false ]]; then
+    check_flux_ownership
+fi
 
 crds="$(kubectl --request-timeout=15s get crds -o name)"
 gateway_enabled=false

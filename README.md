@@ -165,6 +165,9 @@ suspend-flag edits are required. The script refuses to take over an existing
 Flux namespace absent from the bootstrap root's state. See
 [bootstrap ownership](./tf-gitops/README.md) before adopting an existing setup.
 Do not delete Terraform state to force a fresh deployment.
+After an explicitly approved clean teardown, retained kubeconfigs are not used
+to query the deleted cluster when infrastructure state has no managed VMs.
+Terraform recreates the credentials before API and Flux ownership checks.
 
 NoCloud seed volumes leave their format unspecified because libvirt detects
 the uploaded content as ISO. Pinning them to `raw` causes a provider

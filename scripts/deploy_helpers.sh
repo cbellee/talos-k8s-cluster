@@ -10,6 +10,18 @@ apply_stage() {
     terraform -chdir="$repo_dir/$stage" apply "$@"
 }
 
+check_flux_ownership() {
+    local namespace bootstrap_state
+    namespace="$(kubectl --request-timeout=10s get namespace flux-system --ignore-not-found -o name)"
+    if [[ -n "$namespace" ]]; then
+        bootstrap_state="$(terraform -chdir="$repo_dir/tf-gitops" state list)" ||
+            fail "Existing Flux namespace has no readable bootstrap state. Review ownership before deploying."
+        if ! grep -Fxq 'kubernetes_namespace_v1.flux_system' <<< "$bootstrap_state"; then
+            fail "Existing Flux is not managed by tf-gitops. Review and import its resources before using this entrypoint."
+        fi
+    fi
+}
+
 wait_for_api() {
     local deadline=$((SECONDS + 300))
     printf '\n=== Waiting for Kubernetes API readiness ===\n'

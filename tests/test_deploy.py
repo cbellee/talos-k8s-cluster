@@ -33,6 +33,11 @@ elif tool == "terraform":
     stage = Path(stage).name
     if "console" in args:
         print(json.dumps(json.dumps({"age": str(root / "age-key"), "repo": "cbellee/talos-k8s-cluster"})))
+    elif "show" in args:
+        resources = []
+        if mode in ("existing", "partial", "unmanaged", "before-bootstrap"):
+            resources = [{"type": "libvirt_domain", "name": "node"}]
+        print(json.dumps({"values": {"root_module": {"resources": resources}}}))
     elif "state" in args and mode in ("existing", "partial"):
         print("kubernetes_namespace_v1.flux_system")
         if mode == "existing":
@@ -46,11 +51,14 @@ elif tool == "terraform":
             path = root / "tf-k8s-cluster/artifacts/kubeconfig"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("test-kubeconfig")
+            (root / "infrastructure-applied").touch()
 elif tool == "kubectl":
     if "current-context" in args:
         print("admin@talos-k8s-cluster")
     elif "namespace" in args:
-        if mode in ("existing", "partial", "unmanaged", "before-bootstrap"):
+        if mode == "stale-kubeconfig" and not (root / "infrastructure-applied").exists():
+            sys.exit("Old cluster API is unreachable")
+        if mode in ("existing", "partial", "unmanaged"):
             print("namespace/flux-system")
     elif "crds" in args and mode == "existing":
         print("customresourcedefinition.apiextensions.k8s.io/gatewayclasses.gateway.networking.k8s.io")
@@ -98,7 +106,7 @@ class DeployTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("encrypted-test-secret")
             (root / "age-key").write_text("not-a-real-age-key")
-            if mode in ("existing", "partial", "unmanaged"):
+            if mode in ("existing", "partial", "unmanaged", "before-bootstrap", "stale-kubeconfig"):
                 artifact = root / "tf-k8s-cluster/artifacts/kubeconfig"
                 artifact.parent.mkdir(parents=True)
                 artifact.write_text("existing-test-config")
@@ -164,6 +172,14 @@ class DeployTests(unittest.TestCase):
         result, calls, _ = self.run_deploy("before-bootstrap")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any(c[0] == "terraform" and "state" in c for c in calls))
+
+    def test_retained_kubeconfig_is_not_queried_before_recreating_infrastructure(self):
+        result, calls, _ = self.run_deploy("stale-kubeconfig")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        applied = next(i for i, call in enumerate(calls)
+                       if call[0] == "terraform" and "apply" in call)
+        first_api_request = next(i for i, call in enumerate(calls) if call[0] == "kubectl")
+        self.assertGreater(first_api_request, applied)
 
     def test_unmanaged_flux_and_wrong_key_fail_before_applying(self):
         for mode in ("unmanaged", "wrong-key"):
