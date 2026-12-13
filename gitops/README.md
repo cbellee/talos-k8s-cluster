@@ -42,7 +42,7 @@ failed actions every minute without uninstall/rollback remediation. A transient
 startup failure can therefore recover without manually resetting Flux's failure
 counter or deleting the workloads. Readiness checks remain enabled: persistent
 failures stay visible and the deployment still times out rather than reporting
-success. Retries do not make RabbitMQ or blobemu storage durable.
+success. Retries do not make RabbitMQ storage durable.
 
 ## Storage and credentials
 
@@ -51,9 +51,16 @@ success. Retries do not make RabbitMQ or blobemu storage durable.
   is node-local, not replicated or a backup.
 - Local-path and monitoring namespaces allow privileged pods for storage
   helpers and node-exporter. Application namespaces do not receive this exception.
-- RabbitMQ and blobemu use `emptyDir`: their data is lost when their pods are
-  recreated. Arrange backups and persistent storage before relying on them
-  for durable application data.
+- Blobemu uses the static `blobemu-nfs` PV backed by
+  `syn-nas-01.internal.bellee.net:/volume1/k8s-blobemu`. Its StatefulSet creates
+  `photo/blobemu-data-blobemu-0`, a 5Gi `ReadWriteOnce` claim with class
+  `nfs-static`; no dynamic provisioner or StorageClass resource is required.
+  The PV is reserved for that claim, uses `Retain`, and is excluded from Flux
+  pruning. The 5Gi request does not enforce a NAS quota. Keep one replica,
+  configure NAS backups, and allow node access to NFS and resolution of the
+  NAS hostname. NFS protocol negotiation is left to the client and server.
+- RabbitMQ still uses `emptyDir`: its data is lost when its pod is recreated.
+  Arrange backups and persistent storage before relying on durable messaging.
 - SOPS-encrypted Secrets use the public recipient in
   [`.sops.yaml`](../.sops.yaml). Configure the matching local age key path in
   `tf-gitops/terraform.tfvars`. The entrypoint verifies both encrypted Secrets
@@ -67,6 +74,27 @@ success. Retries do not make RabbitMQ or blobemu storage durable.
 - Application and DNS-controller images are publicly pullable. Photo and
   resize use `1.0.0-117061d`; the TLS-enabled DNS-controller image is pinned by
   digest. Private images and external Git sources require their own credentials.
+
+### Migrating an existing blobemu StatefulSet
+
+The previous blobemu configuration used `emptyDir`. Kubernetes cannot update
+`volumeClaimTemplates` on an existing StatefulSet. With no uploads to preserve,
+after committing and pushing these manifests, reconcile the apps layer to
+create the PV, then delete only the old blobemu StatefulSet and reconcile Helm:
+
+```bash
+flux reconcile kustomization apps -n flux-system --with-source
+kubectl -n photo delete statefulset blobemu
+flux reconcile helmrelease photo-api -n photo --with-source
+kubectl -n photo wait --for=jsonpath='{.status.phase}'=Bound \
+  pvc/blobemu-data-blobemu-0 --timeout=2m
+kubectl -n photo rollout status statefulset/blobemu --timeout=5m
+```
+
+Use the cluster kubeconfig as shown under routine checks below. The initial
+Helm upgrade may report an immutable-field error until the old StatefulSet is
+deleted. This migration discards old `emptyDir` data and briefly interrupts
+blobemu; do not use it if uploads need preserving.
 
 ## Networking and router access
 

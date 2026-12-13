@@ -3,6 +3,7 @@ kind: Kustomization
 
 resources:
   - ./namespace.yaml
+  - ./blobemu-pv.yaml
   - ./photo-api-source.yaml
   - ./photo-api-release.yaml
   - ./photo-spa.yaml

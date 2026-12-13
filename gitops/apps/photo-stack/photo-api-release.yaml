@@ -40,6 +40,9 @@ spec:
       externalUrl: https://photo.talos.internal.bellee.net/storage
       service:
         type: ClusterIP
+      persistence:
+        storageClass: nfs-static
+        size: 5Gi
     otel:
       tracesEnabled: "false"
       metricsEnabled: "false"
@@ -88,18 +91,6 @@ spec:
                 value:
                   name: BLOB_EMULATOR_URL
                   value: "http://blobemu.photo.svc.cluster.local:10000"
-          - target:
-              kind: StatefulSet
-              name: blobemu
-            patch: |
-              - op: add
-                path: /spec/template/spec/volumes
-                value:
-                  - name: blobemu-data
-                    emptyDir: {}
-              - op: replace
-                path: /spec/volumeClaimTemplates
-                value: []
           - target:
               kind: StatefulSet
               name: rabbitmq
