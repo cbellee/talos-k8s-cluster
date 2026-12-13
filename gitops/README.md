@@ -44,6 +44,28 @@ counter or deleting the workloads. Readiness checks remain enabled: persistent
 failures stay visible and the deployment still times out rather than reporting
 success. Retries do not make RabbitMQ storage durable.
 
+## Testing RAW image uploads
+
+The photo stack selects `feature-raw-image-uploads` tags for
+`ghcr.io/cbellee/photo`, `ghcr.io/cbellee/resize` and
+`ghcr.io/cbellee/photo-spa`. Blobemu, RabbitMQ and infrastructure image tags
+are unchanged.
+
+The photo chart source tracks the backend's `feature/raw-image-uploads`
+branch so the resize worker gets the RAW runtime's 1 GiB memory limit and
+writable temporary volumes. The HelmRelease uses `reconcileStrategy: Revision`
+to pick up chart changes even when the chart version is unchanged.
+
+These are moving image tags with `Always` pull policies. A new image pushed
+under the same tag does not itself trigger a Kubernetes rollout; use a new
+commit-specific tag/digest or explicitly restart the affected deployments
+when retesting subsequent builds.
+
+Flux still tracks this GitOps repository's `main` branch. Local edits or
+pushes to a GitOps feature branch alone do not change the cluster; the
+configuration must reach the tracked branch (or Flux must explicitly be
+pointed at the test branch) before it can reconcile it.
+
 ## Storage and credentials
 
 - Talos provides `UserVolumeConfig` named `local-path`, with
@@ -71,9 +93,10 @@ success. Retries do not make RabbitMQ storage durable.
   `sensitive` hides display but does not encrypt these files.
 - The GitHub token is used only by the runner to register a repository-scoped
   deploy key. Flux uses that SSH key; it does not need the GitHub token.
-- Application and DNS-controller images are publicly pullable. Photo and
-  resize use `1.0.0-117061d`; the TLS-enabled DNS-controller image is pinned by
-  digest. Private images and external Git sources require their own credentials.
+- Application and DNS-controller images are publicly pullable. Photo, resize
+  and SPA use the RAW feature tags described above; the TLS-enabled DNS-controller
+  image is pinned by digest. Private images and external Git sources require
+  their own credentials.
 
 ### Migrating an existing blobemu StatefulSet
 
