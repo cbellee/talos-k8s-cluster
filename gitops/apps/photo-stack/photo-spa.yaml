@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: photo-spa
-          image: ghcr.io/cbellee/photo-spa:latest
+          image: ghcr.io/cbellee/photo-spa:feature-raw-image-uploads
           imagePullPolicy: Always
           ports:
             - containerPort: 80

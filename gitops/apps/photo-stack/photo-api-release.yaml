@@ -8,6 +8,7 @@ spec:
   chart:
     spec:
       chart: ./helm/photo-api
+      reconcileStrategy: Revision
       sourceRef:
         kind: GitRepository
         name: photo-api
@@ -25,14 +26,14 @@ spec:
     photoApi:
       image:
         repository: ghcr.io/cbellee/photo
-        tag: 1.0.0-117061d
+        tag: feature-raw-image-uploads
       replicaCount: 1
       service:
         type: LoadBalancer
     resizeApi:
       image:
         repository: ghcr.io/cbellee/resize
-        tag: 1.0.0-117061d
+        tag: feature-raw-image-uploads
       replicaCount: 1
       dapr:
         enabled: true

@@ -6,5 +6,5 @@ metadata:
 spec:
   interval: 1m
   ref:
-    branch: main
+    branch: feature/raw-image-uploads
   url: https://github.com/cbellee/photo-api.git
