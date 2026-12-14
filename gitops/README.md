@@ -19,6 +19,16 @@ or scripted Git commits changing suspension flags are needed.
 | platform | Local-path, Dapr, cert-manager, monitoring, BGP/IPAM and DNS controller | Depends on gateway-api-crds; waits for workloads |
 | tls | Internal CA and ClusterIssuer | Depends on platform |
 | apps | Colour servers, photo stack and Grafana Gateway | Depends on platform, tls and gateway-api-crds |
+| printshop | Independent [printshop-gitops](https://github.com/cbellee/printshop-gitops) source and release in the `printshop` namespace | Depends on platform, tls and gateway-api-crds |
+
+Printshop's registration is
+[`clusters/talos-k8s-cluster/printshop.yaml`](./clusters/talos-k8s-cluster/printshop.yaml).
+Its application manifests and SOPS-encrypted credentials live in the separate
+repository, while the Helm chart and images live in `printshop-api` and
+`printshop-spa`. It owns its own PostgreSQL, RabbitMQ, PVCs and Gateway at
+`https://printshop.talos.internal.bellee.net` (`172.16.0.7`). It does not change
+the photo application or its dependencies. The `printshop` Flux Kustomization
+is independent of the existing `apps` layer.
 
 During a fresh install, the entrypoint first installs Cilium without Gateway
 API. Terraform provisions `flux-system/sops-age` before bootstrapping Flux,

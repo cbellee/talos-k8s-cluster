@@ -1,0 +1,33 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: printshop
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: https://github.com/cbellee/printshop-gitops.git
+  ref:
+    branch: main
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: printshop
+  namespace: flux-system
+spec:
+  interval: 10m
+  prune: true
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+  dependsOn:
+    - name: platform
+    - name: tls
+    - name: gateway-api-crds
+  sourceRef:
+    kind: GitRepository
+    name: printshop
+  path: ./clusters/talos-k8s-cluster/printshop
+  wait: true
+  timeout: 10m

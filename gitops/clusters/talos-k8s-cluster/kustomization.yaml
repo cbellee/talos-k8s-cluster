@@ -6,3 +6,4 @@ resources:
   - ./infrastructure.yaml
   - ./tls.yaml
   - ./apps.yaml
+  - ./printshop.yaml
